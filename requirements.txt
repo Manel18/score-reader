@@ -1,0 +1,2 @@
+# AGPL 3, and so is this program: see README.md.
+PyMuPDF==1.26.5
