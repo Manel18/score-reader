@@ -7,7 +7,9 @@ A PDF is a file somebody uploaded, so this is made to run with no network, no ot
 container in README.md), and every PDF is read by a process of its own, with a limit on its time
 and memory, that ends with it.
 
-    POST /read?options=<JSON>    the PDF is the body; the options are those of read_piece.py"""
+    POST /read?options=<JSON>    the PDF is the body; the options are those of read_piece.py
+    POST /page?n=<number>        a picture of one page of the PDF, from 0, whatever is on it
+    GET /                        answers when no PDF is being read: is it alive?"""
 import json
 import os
 import resource
@@ -32,23 +34,27 @@ def limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def read(pdf: bytes, options: str) -> bytes:
+def read(pdf: bytes, *how: str) -> bytes:
     refused = lambda code: json.dumps({"refused": {"code": code, "detail": {}}, "pictures": {}}).encode()
-    try: done = subprocess.run([sys.executable, READER, "--options", options], input=pdf, capture_output=True, timeout=2 * SECONDS, preexec_fn=limits)
+    try: done = subprocess.run([sys.executable, READER, *how], input=pdf, capture_output=True, timeout=2 * SECONDS, preexec_fn=limits)
     except subprocess.TimeoutExpired: return refused("slow")
-    print(done.stderr.decode(errors="replace")[-2000:].strip(), file=sys.stderr, flush=True)
+    if done.stderr: print(done.stderr.decode(errors="replace")[-2000:].strip(), file=sys.stderr, flush=True)
     if done.returncode in (0, 1) and done.stdout.endswith(b"}"): return done.stdout
     return refused("slow" if done.returncode < 0 else "crash")
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_GET(self): self.answer(200, b"{}")
+
     def do_POST(self):
         url = urllib.parse.urlsplit(self.path)
         size = int(self.headers.get("Content-Length") or 0)
-        if url.path != "/read": return self.answer(404, b"{}")
+        asked = lambda key, usual: urllib.parse.parse_qs(url.query).get(key, [usual])[0]
+        if url.path == "/read": how = ("--options", asked("options", "{}"))
+        elif url.path == "/page" and asked("n", "").isdecimal(): how = ("--page", asked("n", ""))
+        else: return self.answer(404, b"{}")
         if not 0 < size <= LARGEST: return self.answer(413, b"{}")
-        options = urllib.parse.parse_qs(url.query).get("options", ["{}"])[0]
-        self.answer(200, read(self.rfile.read(size), options))
+        self.answer(200, read(self.rfile.read(size), *how))
 
     def answer(self, status: int, body: bytes):
         self.send_response(status)

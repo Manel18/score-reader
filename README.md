@@ -12,6 +12,7 @@ It was written for a choir's portal, where members practise their part from the 
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python read_piece.py score.pdf > piece.json
+.venv/bin/python read_piece.py --page 0 score.pdf > page.json    # a picture of that page, whatever is on it
 ```
 
 `--options '{"names": {"name:coro": "alto"}, "force": true}'` answers what the reader asked and goes on although many bars do not add up.
@@ -21,6 +22,8 @@ python3 -m venv .venv
 ```bash
 SCORE_READER_SOCKET=/tmp/reader.sock .venv/bin/python serve.py
 curl --unix-socket /tmp/reader.sock --data-binary @score.pdf http://reader/read
+curl --unix-socket /tmp/reader.sock --data-binary @score.pdf 'http://reader/page?n=0'
+curl --unix-socket /tmp/reader.sock http://reader/    # is it alive? No answer while it reads a PDF
 ```
 
 For PDFs that other people upload, run it in the container of the `Dockerfile`, with nothing else in reach:
@@ -54,6 +57,7 @@ Each PDF is read by a process of its own that ends with it (60 s of processor, 1
 | `staves.py`, `system.py` | staves, lines of the score, clefs, keys, notes and rests |
 | `words.py` | syllables under notes, ties |
 | `bars.py` | voices, triplets, metre, whether bars add up |
+| `order.py` | repeats, endings and jumps: in which order the bars are sung |
 | `names.py` | whose staff it is |
 | `piece.py` | the stored format and the questions |
 | `picture.py` | staves counted on the picture of the page; the pictures themselves |

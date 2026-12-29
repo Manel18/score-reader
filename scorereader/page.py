@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from .glyphs import ANY_MUSIC, HYPHENS, QUIET, SPECIAL, TABLES, TUPLET_FONT, norm_code, strip_subset
+from .glyphs import ANY_MUSIC, HYPHENS, QUIET, SMUFL, SPECIAL, TABLES, TUPLET_FONT, norm_code, strip_subset
 from .model import Glyph, Seg, Token
 
 
@@ -83,8 +83,9 @@ def extract_page(page, plan) -> PageData:
                     if table is None and "text" in fn.lower():  # "q=112" whole in one of these fonts
                         pd.beat_text += [Token(c["c"], c["bbox"][0], c["bbox"][2], c["origin"][1], s["size"], fn) for c in chars if c["c"] in "=0123456789"]
                 if table is not None and table != "special":
-                    for c in s["chars"]:
+                    for c, after in zip(chars, chars[1:] + [None]):
                         code = norm_code(ord(c["c"]), mode)
+                        if c["c"] == "f" and after and after["c"] == "i" and after["bbox"][0] == after["bbox"][2]: code = 0xDE  # one character "fi", taken apart on the way
                         if code == 0x20: continue
                         kind = TABLES[table].get(code)
                         bb = c["bbox"]
@@ -94,14 +95,16 @@ def extract_page(page, plan) -> PageData:
                     for c in s["chars"]:
                         code = norm_code(ord(c["c"]), mode)
                         bb = c["bbox"]
-                        if code == 0xAA: pd.glyphs.append(Glyph("dot", c["origin"][0], c["origin"][1], bb[2] - bb[0], s["size"]))
+                        if code in (0xAA, 0x56): pd.glyphs.append(Glyph("dot" if code == 0xAA else "slash", c["origin"][0], c["origin"][1], bb[2] - bb[0], s["size"]))
                         else: pd.special.append(Glyph("special%02x" % code, c["origin"][0], c["origin"][1], bb[2] - bb[0], s["size"]))
                 elif TUPLET_FONT.match(fn):
                     for c in s["chars"]:
                         if c["c"] in "3567": pd.tuplets.append(Glyph("tuplet" + c["c"], (c["bbox"][0] + c["bbox"][2]) / 2, c["origin"][1], 0, s["size"]))
+                        elif c["c"] == "$": pd.glyphs.append(Glyph("segno", c["origin"][0], c["origin"][1], c["bbox"][2] - c["bbox"][0], s["size"]))
                         elif c["c"] == "_": pd.tokens.append(Token(ELISION, c["bbox"][0], c["bbox"][2], c["origin"][1], s["size"], fn))
-                elif ANY_MUSIC.search(fn):
-                    continue  # a music font there is no table for
+                elif ANY_MUSIC.search(fn):  # a music font there is no table for; MuseScore prints these two from its text font
+                    for c in s["chars"]:
+                        if (kind := SMUFL.get(ord(c["c"]))) in ("segno", "coda"): pd.glyphs.append(Glyph(kind, c["origin"][0], c["origin"][1], c["bbox"][2] - c["bbox"][0], s["size"]))
                 else:
                     cur = None
                     for c in s["chars"]:

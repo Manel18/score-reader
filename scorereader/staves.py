@@ -92,7 +92,7 @@ def group_systems(pd: PageData, staves: list[Staff], pno: int) -> list[System]:
 
 def find_barlines(pd: PageData, system: System, heads=()) -> None:
     """A barline is a line across a staff from its top line to its bottom line (it may run on to other staves), with no
-    notehead at either end, on every staff of the system. Old-music editions draw them between the staves instead."""
+    notehead at either end, on every staff of the system that goes so far. Old-music editions draw them between the staves instead."""
     per_staff = []
     for st in system.staves:
         tol = 0.2 * st.sp
@@ -104,16 +104,16 @@ def find_barlines(pd: PageData, system: System, heads=()) -> None:
             if not (on_top or on_bottom): continue
             if not (on_top and on_bottom) and any(-0.3 * st.sp < s.x0 - h.x < 1.7 * st.sp and min(abs(h.y - s.y0), abs(h.y - s.y1)) < 0.7 * st.sp for h in heads): continue
             xs.append((s.x0, s.w))
-        per_staff.append(xs)
-    sp = system.staves[0].sp
+        per_staff.append((st, xs))
+    base, sp = system.longest, system.staves[0].sp
     groups = []
-    for x, w in sorted(per_staff[0]):
+    for x, w in sorted(next(xs for st, xs in per_staff if st is base)):
         if groups and x - groups[-1][-1][0] < 1.6 * sp: groups[-1].append((x, w))
         else: groups.append([(x, w)])
     bars = []
     for c in groups:
         xa, xb = c[0][0], c[-1][0]
-        if all(any(xa - sp <= x <= xb + sp for x, _ in other) for other in per_staff[1:]):
+        if all(any(xa - sp <= x <= xb + sp for x, _ in xs) for st, xs in per_staff if st is not base and st.x0 + sp < xb and xa < st.x1 - sp):
             thick = any(w > 0.25 * sp for _, w in c)
             n = len({round(x) for x, _ in c})
             bars.append(((xa + xb) / 2, xa, xb, "final" if thick and n >= 2 else "double" if n >= 2 else "single"))

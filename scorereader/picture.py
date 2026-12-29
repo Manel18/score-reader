@@ -7,6 +7,8 @@ import fitz
 
 COUNT_DPI = 200
 SHOWN_DPI = 180
+SHEET_SIDE = 3000  # of the longer side of a page to write from, which is looked at from near
+SHEET_GREYS = bytes(min(15, max(0, round((v - 24) / 14.4))) * 17 for v in range(256))  # 16 of them, and paper that is nearly white is: a scan is 0.4 MB, not 1.5
 STRIP_DPI = 150
 DARK = bytes(1 if v < 170 else 0 for v in range(256))
 RUN = re.compile(rb"\x01(?:\x00{0,3}\x01+)*")  # dark, with gaps of up to three
@@ -63,6 +65,13 @@ def missing_staves(doc, score) -> list[tuple[int, float]]:
 def page_png(page) -> bytes:
     z = SHOWN_DPI / 72
     return page.get_pixmap(matrix=fitz.Matrix(z, z), colorspace=fitz.csGRAY, alpha=False).tobytes("png")
+
+
+def sheet_png(page) -> bytes:
+    """The page to write a score from: any page, a scan or a manuscript too."""
+    z = SHEET_SIDE / max(page.rect.width, page.rect.height)
+    p = page.get_pixmap(matrix=fitz.Matrix(z, z), colorspace=fitz.csGRAY, alpha=False)
+    return fitz.Pixmap(fitz.csGRAY, p.width, p.height, p.samples.translate(SHEET_GREYS), False).tobytes("png")
 
 
 def strip_png(page, strip) -> bytes:

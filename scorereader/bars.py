@@ -9,18 +9,19 @@ from .words import carries_on
 
 
 def voices_of(m: Measure, want: F | None, st: Staff):
-    """Gives every note and rest of the bar its voice(s) and its place in time. One voice if the bar then adds up;
-    otherwise two, told apart by stem direction (up: the upper voice) and by which of them is free."""
+    """Gives every note and rest of the bar its voice(s) and its place in time. Two voices only where two things stand at one
+    place, told apart by stem direction (up: the upper voice) and by which of them is free."""
     sp = st.sp
     evs = m.events
     for e in evs: e.voices = (); e.at = None
-    total = sum((e.dur for e in evs), F(0))
     cols = []
     for e in evs:
         if cols and e.x - cols[-1][0].x < 0.75 * sp: cols[-1].append(e)
         else: cols.append([e])
-    crowded = any(len(c) > 1 for c in cols)
-    if not crowded and (want is None or total <= want):
+    too_long = want is not None and sum((e.dur for e in evs), F(0)) > want
+    # Side by side, a step apart, or a rest of the whole bar among notes. A bar that is only too long was read wrong.
+    beside = any(b.x - a.x < 2.7 * sp and a.stem * b.stem < 1 and not (a.is_rest or b.is_rest) for a, b in zip(evs, evs[1:])) or any(e.kind == "rest_1" for e in evs)
+    if all(len(c) == 1 for c in cols) and not (too_long and beside):
         at = F(0)
         for e in evs: e.at = at; e.voices = (0, 1); at += e.dur
         m.total, m.totals, m.two = at, (at, at), False
@@ -55,13 +56,65 @@ def voices_of(m: Measure, want: F | None, st: Staff):
     m.two = True
 
 
-def try_tuplets(sy: System, m: Measure, st: Staff, want: F) -> bool:
+def fill_both(m: Measure, want: F, st: Staff) -> bool:
+    """Shares the notes of a bar out again when `voices_of` left one of the two voices short: the one way in which both
+    fill the bar and what stands further right sounds later. Most often a note printed once is for both, or the two
+    voices stand side by side because they are a step apart. False, and nothing changed, when there is no such way."""
+    sp, evs = st.sp, sorted(m.events, key=lambda e: e.x)
+    whole = [e for e in evs if e.kind == "rest_1"]
+    if len(whole) == 1 and len(evs) > 1 and sum((e.dur for e in evs if e is not whole[0]), F(0)) == want:
+        # one voice is silent for the whole bar, and its rest stands in the middle of the other's notes
+        rest, others, p = whole[0], [e for e in evs if e is not whole[0]], st.pos(whole[0].y)
+        if all(b.x - a.x > 0.75 * sp for a, b in zip(others, others[1:])):
+            silent = 1 if p < 5 else 0 if p > 7 else 1 if sum(e.stem for e in others) >= 0 else 0
+            rest.dur, rest.at, rest.voices, rest.full_bar_rest, at = want, F(0), (silent,), True, F(0)
+            for e in others: e.at, e.voices, at = at, (1 - silent,), at + e.dur
+            m.total, m.totals, m.two = want, (want, want), True
+            return True
+    if len(evs) > 24: return False
+    best: list = [None, 99.0]
+
+    def odd(e, voices) -> float:
+        """How unlikely it is that these voices sing it."""
+        if len(voices) == 2: return 0.0 if len(e.notes) > 1 or not e.stem else 0.3
+        if e.is_rest:
+            p = st.pos(e.y)
+            return 0.5 if 2.5 <= p <= 5.5 else 0.0 if (p > 5.5) == (voices[0] == 0) else 2.0
+        return (0.2 if not e.stem else 0.0 if (e.stem == 1) == (voices[0] == 0) else 2.0) + 0.5 * (len(e.notes) > 1)
+
+    def share(i: int, t: tuple, last: F, cost: float, given: list):
+        if cost >= best[1]: return
+        if i == len(evs):
+            if t == (want, want): best[:] = [list(given), cost]
+            return
+        e, gap = evs[i], evs[i].x - evs[i - 1].x if i else 99.0
+        for voices in ((0,), (1,), (0, 1)):
+            at = t[voices[0]]
+            if at != min(t) or (len(voices) == 2 and t[0] != t[1]) or at + e.dur > want: continue
+            if at < last or (at > last and gap < 0.75 * sp): continue
+            if at == last and gap > 0.75 * sp and (gap > 2.3 * sp or e.is_rest or evs[i - 1].is_rest or e.stem * evs[i - 1].stem > 0): continue
+            now = tuple(t[v] + (e.dur if v in voices else 0) for v in (0, 1))
+            share(i + 1, now, at, cost + odd(e, voices), given + [(at, voices)])
+
+    share(0, (F(0), F(0)), F(-1), 0.0, [])
+    if best[0] is None: return False
+    for e, (at, voices) in zip(evs, best[0]): e.at, e.voices = at, voices
+    m.total, m.totals, m.two = want, (want, want), any(len(voices) == 1 for _, voices in best[0])
+    return True
+
+
+def try_tuplets(sy: System, m: Measure, st: Staff, want: F, own: bool, fill: bool) -> bool:
     """A bar that is too long and has a small 3: the notes under that 3 take two thirds of their time. Kept only if
-    the bar then adds up."""
+    the bar then adds up. `own`: of two voices, a 3 above the staff is the upper one's alone, and one below the lower one's.
+    `fill`: the notes may be shared out again."""
     sp = st.sp
-    marks = [(x, y) for (x, y) in sy.tuplets if m.x0 < x < m.x1 and st.top - 7 * sp < y < st.bottom + 7 * sp]
+    off = lambda y: max(st.top - y, y - st.bottom)
+    marks = [(x, y) for (x, y) in sy.tuplets if m.x0 < x < m.x1 and off(y) < 7 * sp]
+    # of two on the same side one is the next staff's
+    marks = [(x, y) for x, y in marks if not any(abs(x - x2) < 2 * sp and (y < st.top) == (y2 < st.top) and off(y2) < off(y) - 0.5 * sp for x2, y2 in marks)]
     if not marks: return False
     before = [(e, e.dur) for e in m.events]
+    unclear = []
     for (x, y) in sorted(marks):
         group = None
         # under a bracket: the short level lines either side of the number
@@ -77,13 +130,17 @@ def try_tuplets(sy: System, m: Measure, st: Staff, want: F) -> bool:
                     g = [e for e in m.events if e.stem_x is not None and bx0 - 0.3 * sp <= e.stem_x <= bx1 + 0.3 * sp and not e.tuplet
                          and min(abs(e.tip - by0), abs(e.tip - by1)) < 3 * sp]
                     if len(g) >= 2 and (group is None or len(g) < len(group)): group = g
-        if group is None:
-            near = sorted([e for e in m.events if not e.tuplet], key=lambda e: abs(e.x + 0.6 * sp - x))[:3]
-            if len(near) == 3: group = near
+        if group is None: unclear.append((x, y))
+        if group and own: group = [e for e in group if e.stem == (1 if y < (st.top + st.bottom) / 2 else -1)]
         if group:
             for e in group: e.tuplet = True; e.dur *= F(2, 3)
+    for x, y in unclear:  # the notes on either side of it that make a whole beat, or half or two of them
+        free = [e for e in m.events if not e.tuplet and (not own or not e.stem or e.stem == (1 if y < st.top else -1))]
+        runs = [free[i:j] for i in range(len(free)) for j in range(i + 2, min(i + 7, len(free) + 1))]
+        runs = [r for r in runs if sum(e.dur for e in r) in (F(3, 4), F(3, 2), F(3)) and abs((r[0].x + r[-1].x) / 2 + 0.6 * sp - x) < 2.5 * sp]
+        for e in min(runs, key=lambda r: abs((r[0].x + r[-1].x) / 2 + 0.6 * sp - x), default=[]): e.tuplet = True; e.dur *= F(2, 3)
     voices_of(m, want, st)
-    if all(t == want for t in m.totals): return True
+    if all(t == want for t in m.totals) or (fill and m.two and fill_both(m, want, st)): return True
     for e, d in before: e.dur = d; e.tuplet = False
     voices_of(m, want, st)
     return False
@@ -125,8 +182,8 @@ def finish(score: Score):
                 if len(m.events) == 1 and m.events[0].kind == "rest_1" and want:
                     m.events[0].dur = want; m.events[0].full_bar_rest = True
                 voices_of(m, want, st)
-                if want is not None and m.events and sum((e.dur for e in m.events), F(0)) > want and any(t != want for t in m.totals):
-                    try_tuplets(sy, m, st, want)
+                if want is not None and any(t != want for t in m.totals) and sum((e.dur for e in m.events), F(0)) > want:
+                    if not any(try_tuplets(sy, m, st, want, own, fill) for fill in (False, True) for own in (m.two, not m.two)) and m.two: fill_both(m, want, st)
                 row.append(m)
             if any(m.multirest for m in row): number += max(m.multirest for m in row) - 1
             # A bar is right when every voice fills it. A short bar that every staff agrees on is an upbeat or a bar
@@ -178,12 +235,14 @@ def finish(score: Score):
         for si, st in enumerate(sy.staves):
             key = (len(sy.staves), si)
             evs = [e for m in sy.measures[si] for e in m.events if not e.is_rest]
-            prev = carry_tie.get(key)
-            if prev is not None and evs:
-                same = [p for p in prev.notes if any(q.midi == p.midi for q in evs[0].notes)]
-                if same and evs[0].syllable is not None: evs[0].tie_or_word = True
-                if evs[0].syllable is None or carries_on(prev.syllable, evs[0].syllable):
-                    for p in same: p.tie_to_next = True
-            carry_tie[key] = evs[-1] if (st.open_tie and evs) else None
+            for prev in carry_tie.get(key, []) if evs else []:
+                # Two voices may start the line together: the same note is the one it is held into.
+                into = next((e for e in evs if e.x - evs[0].x < 0.75 * st.sp and any(q.midi == p.midi for q in e.notes for p in prev.notes)), None)
+                if into is None: continue
+                if into.syllable is not None: into.tie_or_word = True
+                if into.syllable is None or carries_on(prev.syllable, into.syllable):
+                    for p in prev.notes:
+                        if any(q.midi == p.midi for q in into.notes): p.tie_to_next = True
+            carry_tie[key] = st.open_ties
     score.stats.update(stats)
     score.stats["measures"] = number

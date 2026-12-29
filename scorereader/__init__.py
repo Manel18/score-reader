@@ -14,11 +14,11 @@ from .bars import finish
 from .glyphs import font_plan
 from .model import Score
 from .page import extract_page, printed_tempo
-from .picture import missing_staves, page_png, scanned, strip_png
+from .picture import missing_staves, page_png, scanned, sheet_png, strip_png
 from .piece import Refused
 from .system import read_page
 
-VERSION = "1.0.0"  # goes with every piece; raise it when a change makes the reader read something differently
+VERSION = "1.6.0"  # goes with every piece; raise it when a change makes the reader read something differently
 MOST_PAGES = 120
 
 
@@ -51,6 +51,13 @@ def open_pdf(pdf: bytes):
     if doc.needs_pass or not doc.page_count: raise Refused("pdf")
     if doc.page_count > MOST_PAGES: raise Refused("long", pages=doc.page_count, most=MOST_PAGES)
     return doc
+
+
+def sheet_page(pdf: bytes, n: int) -> dict:
+    """How big the pages of a PDF are, and a picture of one of them (none, when there is no such page). It reads nothing, so
+    it is there for a scan and a manuscript too."""
+    doc = open_pdf(pdf)
+    return {"pages": [{"w": p.rect.width, "h": p.rect.height} for p in doc], "pictures": {str(n): sheet_png(doc[n])} if 0 <= n < doc.page_count else {}}
 
 
 def read_piece(pdf: bytes, name: str = "", names: dict[str, str] | None = None, force: bool = False, pictures: bool = True) -> tuple[dict, list[str]]:
