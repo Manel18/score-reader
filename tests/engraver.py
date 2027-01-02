@@ -8,11 +8,15 @@ STAFF_GAP = 90.0
 
 
 class Page:
-    def __init__(self, labels=("S.", "A.", "T.", "B."), clefs=("clef_g", "clef_g", "clef_g8", "clef_f"), time=(4, 4), top=100.0, ends=()):
-        """`ends`: staff -> where its lines stop, when that is before the end of the line."""
-        self.pd, self.top, self.count = PageData(), top, len(labels)
+    def __init__(self, labels=("S.", "A.", "T.", "B."), clefs=("clef_g", "clef_g", "clef_g8", "clef_f"), time=(4, 4), top=100.0, ends=(), single=(), sp=SP):
+        """`ends`: staff -> where its lines stop, when that is before the end of the line. `single`: staff -> (from, to), where only
+        its middle line is drawn."""
+        self.pd, self.top, self.count, self.single, self.sp = PageData(), top, len(labels), dict(single), sp
         for i, (label, clef) in enumerate(zip(labels, clefs)):
-            for line in range(5): self.stroke(LEFT, self.y(i, 8 - 2 * line), dict(ends).get(i, RIGHT), self.y(i, 8 - 2 * line), 0.5)
+            for line in range(5):
+                end, (a, b) = dict(ends).get(i, RIGHT), self.single.get(i, (RIGHT, RIGHT))
+                for x0, x1 in [(LEFT, end)] if line == 2 else [(LEFT, min(a, end)), (b, end)]:
+                    if x1 > x0: self.stroke(x0, self.y(i, 8 - 2 * line), x1, self.y(i, 8 - 2 * line), 0.5)
             self.glyph(clef, LEFT + 3, self.y(i, 2 if clef != "clef_f" else 6))
             if time:
                 self.glyph(f"digit{time[0]}", LEFT + 30, self.y(i, 6))
@@ -22,7 +26,7 @@ class Page:
 
     def y(self, staff, pos):
         """Half-spaces above the bottom line."""
-        return self.top + staff * STAFF_GAP + 4 * SP - pos * SP / 2
+        return self.top + staff * STAFF_GAP + 4 * self.sp - pos * self.sp / 2
 
     def stroke(self, *line): self.pd.strokes.append(line)
 
@@ -32,7 +36,8 @@ class Page:
         self.pd.tokens.append(Token(text, x, x + 0.5 * size * len(text), y, size, "Times"))
 
     def barline(self, x):
-        self.stroke(x, self.y(0, 8), x, self.y(self.count - 1, 0), 0.8)
+        one = lambda staff: self.single.get(staff, (RIGHT + 9, 0))[0] - 1 < x < self.single.get(staff, (0, 0))[1] + 1
+        self.stroke(x, self.y(0, 6 if one(0) else 8), x, self.y(self.count - 1, 2 if one(self.count - 1) else 0), 0.8)
 
     def note(self, staff, x, pos, kind="head_black", sign=None, word=None, dot=False, down=False, low=None):
         """`down`: the stem goes down. `low`: a second head on the same stem."""

@@ -8,7 +8,7 @@ import re
 # Engraver, Choral). "smufl": the standard layout of Bravura, Leland and MuseScore 2.1+. "mscore1": MuseScore 1 and 2.0.
 DIGITS = {0x30 + i: f"digit{i}" for i in range(10)}
 SONATA = {
-    0x26: "clef_g", 0x3F: "clef_f", 0x42: "clef_c", 0x56: "clef_g8",
+    0x26: "clef_g", 0x3F: "clef_f", 0x42: "clef_c", 0x56: "clef_g8", 0x2F: "clef_none",
     0xCF: "head_black", 0xFA: "head_half", 0x77: "head_whole", 0xC0: "head_x", 0xE2: "head_x", 0x4F: "head_xhalf",
     0xCE: "rest_4", 0xE4: "rest_8", 0xC5: "rest_16", 0xEE: "rest_2", 0xB7: "rest_1", 0xA8: "rest_32",
     0x23: "sharp", 0x62: "flat", 0x6E: "natural", 0xBA: "dflat", 0xDC: "dsharp",
@@ -19,7 +19,7 @@ SONATA = {
     0x22: "breath",  # two slanted strokes: a cut
 }
 SMUFL = {
-    0xE050: "clef_g", 0xE052: "clef_g8", 0xE062: "clef_f", 0xE05C: "clef_c",
+    0xE050: "clef_g", 0xE052: "clef_g8", 0xE062: "clef_f", 0xE05C: "clef_c", 0xE069: "clef_none", 0xE06A: "clef_none",
     0xE0A4: "head_black", 0xE0A3: "head_half", 0xE0A2: "head_whole", 0xE0A9: "head_x",
     0xE4E5: "rest_4", 0xE4E6: "rest_8", 0xE4E7: "rest_16", 0xE4E4: "rest_2", 0xE4E3: "rest_1", 0xE4E8: "rest_32",
     0xE262: "sharp", 0xE260: "flat", 0xE261: "natural", 0xE264: "dflat", 0xE263: "dsharp",
@@ -39,7 +39,7 @@ TABLES = {"sonata": SONATA, "smufl": SMUFL, "mscore1": MSCORE1}
 # Signs that say nothing about pitch, length or words: accents, loudness, the ends of brackets. Any other sign inside a
 # staff that the tables above do not know is asked about, never passed over in silence.
 QUIET = {
-    "sonata": {ord(c) for c in ">-^v/_FPfpmzsSZ'\"()"} | {0xB9, 0xB8, 0xF0, 0xEA, 0xEB, 0xEC, 0xC4, 0xA7, 0x9F, 0xAC, 0xAE},
+    "sonata": {ord(c) for c in ">-^v_FPfpmzsSZ'\"()"} | {0xB9, 0xB8, 0xF0, 0xEA, 0xEB, 0xEC, 0xC4, 0xA7, 0x9F, 0xAC, 0xAE},
     "smufl": set(range(0xE4A0, 0xE4C0)) | set(range(0xE520, 0xE550)) | {0xE003, 0xE004, 0xE043},
     "mscore1": {0xE1AD, 0xE1AE, 0xE11D, 0xE11E, 0xE161, 0xE162, 0xE163, 0xE164, 0xE165, 0xE166} | set(range(0xE15A, 0xE160)),
 }
@@ -49,6 +49,7 @@ NAMED = [
     (re.compile(r"^(Leland|Bravura)(Regular)?$", re.I), "smufl", "MuseScore"),
     (re.compile(r"^MScore(-20)?(Regular)?$", re.I), "mscore?", "MuseScore"),
 ]
+SPECIALS = {0xAA: "dot", 0x56: "slash", 0x59: "head_xhalf"}  # the signs of these fonts that are music; the last is a cross in a circle
 SPECIAL = re.compile(r"^(Opus|Helsinki|Inkpen2?|Reprise) ?Special(Extra)?(Std|Regular)?$", re.I)
 TUPLET_FONT = re.compile(r"^(Opus|Helsinki|Inkpen2?|Reprise) ?Text(Std|Regular)?$", re.I)
 ANY_MUSIC = re.compile(r"opus|helsinki|inkpen|reprise|maestro|petrucci|engraver|sonata|mscore|bravura|leland|emmentaler|capella|gonville|feta|choral", re.I)

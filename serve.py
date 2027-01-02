@@ -9,9 +9,10 @@ and memory, that ends with it.
 
     POST /read?options=<JSON>    the PDF is the body; the options are those of read_piece.py
     POST /page?n=<number>        a picture of one page of the PDF, from 0, whatever is on it
-    GET /                        answers when no PDF is being read: is it alive?"""
+    GET /                        answers when no PDF is being read, with its version: is it alive, and is it a new one?"""
 import json
 import os
+import re
 import resource
 import signal
 import socketserver
@@ -26,6 +27,8 @@ READER = str(Path(__file__).with_name("read_piece.py"))
 SECONDS = 60  # the slowest of 159 scores takes 2
 MEMORY = 1 << 30  # address space; the largest of them holds 200 MB
 LARGEST = 50 << 20  # bytes of PDF
+# Read and not imported: the library that opens PDFs is only for the processes that end.
+VERSION = re.search(r'^VERSION = "([\d.]+)"', Path(__file__).with_name("scorereader").joinpath("__init__.py").read_text(), re.M)[1]
 
 
 def limits():
@@ -44,7 +47,7 @@ def read(pdf: bytes, *how: str) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self): self.answer(200, b"{}")
+    def do_GET(self): self.answer(200, json.dumps({"reader": VERSION}).encode())
 
     def do_POST(self):
         url = urllib.parse.urlsplit(self.path)

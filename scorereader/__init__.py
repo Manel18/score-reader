@@ -18,7 +18,7 @@ from .picture import missing_staves, page_png, scanned, sheet_png, strip_png
 from .piece import Refused
 from .system import read_page
 
-VERSION = "1.6.0"  # goes with every piece; raise it when a change makes the reader read something differently
+VERSION = "1.7.0"  # goes with every piece; raise it when a change makes the reader read something differently
 MOST_PAGES = 120
 
 
@@ -71,8 +71,8 @@ def read_piece(pdf: bytes, name: str = "", names: dict[str, str] | None = None, 
         print(crashed[0][2], file=sys.stderr)
         raise Refused("crash", page=crashed[0][1])
     if not any(sy.measures for sy in score.systems): raise Refused("scan" if scanned(doc) else "nothing")
-    missing = missing_staves(doc, score)
-    if missing: raise Refused("staves", missing=len(missing), pages=sorted({page for page, _ in missing}))
+    missing = collections.Counter(page for page, _ in missing_staves(doc, score)) | collections.Counter(score.unread)
+    if missing: raise Refused("staves", missing=missing.total(), pages=sorted(missing))
     try: piece, remarks = pieces.build(score, [(p.rect.width, p.rect.height) for p in doc], names)
     except Refused as why:
         if why.code == "names" and pictures: why.pictures = {str(i): strip_png(doc[q["page"]], q["strip"]) for i, q in enumerate(why.detail["staves"])}

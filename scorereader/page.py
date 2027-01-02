@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from .glyphs import ANY_MUSIC, HYPHENS, QUIET, SMUFL, SPECIAL, TABLES, TUPLET_FONT, norm_code, strip_subset
+from .glyphs import ANY_MUSIC, HYPHENS, QUIET, SMUFL, SPECIAL, SPECIALS, TABLES, TUPLET_FONT, norm_code, strip_subset
 from .model import Glyph, Seg, Token
 
 
@@ -69,11 +69,13 @@ def drawn_bow(pts) -> tuple | None:
 
 def extract_page(page, plan) -> PageData:
     pd = PageData()
+    width = page.rect.width
     raw = page.get_text("rawdict", flags=0)
     for b in raw["blocks"]:
         for l in b.get("lines", []):
             if abs(l.get("dir", (1, 0))[1]) > 0.1: continue  # rotated text
             for s in l["spans"]:
+                if s["bbox"][2] < 0 or s["bbox"][0] > width: continue  # InDesign leaves what hangs off the page in the PDF
                 fn = strip_subset(s["font"])
                 table, mode, _ = plan.get(fn, (None, "latin", None))
                 if table is not None or ANY_MUSIC.search(fn):
@@ -95,7 +97,7 @@ def extract_page(page, plan) -> PageData:
                     for c in s["chars"]:
                         code = norm_code(ord(c["c"]), mode)
                         bb = c["bbox"]
-                        if code in (0xAA, 0x56): pd.glyphs.append(Glyph("dot" if code == 0xAA else "slash", c["origin"][0], c["origin"][1], bb[2] - bb[0], s["size"]))
+                        if code in SPECIALS: pd.glyphs.append(Glyph(SPECIALS[code], c["origin"][0], c["origin"][1], bb[2] - bb[0], s["size"]))
                         else: pd.special.append(Glyph("special%02x" % code, c["origin"][0], c["origin"][1], bb[2] - bb[0], s["size"]))
                 elif TUPLET_FONT.match(fn):
                     for c in s["chars"]:
@@ -120,6 +122,7 @@ def extract_page(page, plan) -> PageData:
                             cur = Token(ch, bb[0], bb[2], c["origin"][1], s["size"], fn)
                             pd.tokens.append(cur)
     for g in page.get_drawings():
+        if g["rect"].x1 < 0 or g["rect"].x0 > width: continue
         w = g.get("width") or 0
         items = g["items"]
         kinds = "".join(i[0] for i in items)

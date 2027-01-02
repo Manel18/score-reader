@@ -54,7 +54,7 @@ Each PDF is read by a process of its own that ends with it (60 s of processor, 1
 | `scorereader/` | |
 | `glyphs.py` | which character of which music font is which sign |
 | `page.py` | everything on a page: signs, words, lines, beams, curves |
-| `staves.py`, `system.py` | staves, lines of the score, clefs, keys, notes and rests |
+| `staves.py`, `system.py` | staves, of five lines and of one, lines of the score, clefs, keys, notes and rests |
 | `words.py` | syllables under notes, ties |
 | `bars.py` | voices, triplets, metre, whether bars add up |
 | `order.py` | repeats, endings and jumps: in which order the bars are sung |

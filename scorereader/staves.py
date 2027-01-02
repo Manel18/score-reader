@@ -1,4 +1,8 @@
-"""Staves, the systems they form, and their barlines."""
+"""Staves, the systems they form, and their barlines.
+
+A staff has five lines, or one where nothing has a pitch: the choir speaks or claps, or it is somebody's percussion. Many
+change from one to the other in the middle of a line. Such a staff has the height of five lines all the same, around the
+one that is printed, so that everything else is measured in the same way (`Staff.single` says where)."""
 from __future__ import annotations
 
 import collections
@@ -8,10 +12,11 @@ from .page import PageData, sort_strokes
 
 
 def find_staves(pd, pno, page_width):
-    both = [staves_by(pd, pno, page_width, near) for near in (False, True)]
-    best = max(both, key=len)
+    best = max((staves_by(pd, pno, page_width, near) for near in (False, True)), key=len)
+    best = sorted(best + staves_of_one_line(pd, pno, best, page_width), key=lambda s: s.top)
     finish_strokes(pd, best, page_width)
     return best
+
 
 def staves_by(pd: PageData, pno: int, page_width: float, near: bool) -> list[Staff]:
     long = [Seg(min(xa, xb), (ya + yb) / 2, max(xa, xb), (ya + yb) / 2, w) for (xa, ya, xb, yb, w) in pd.strokes
@@ -46,7 +51,7 @@ def staves_by(pd: PageData, pno: int, page_width: float, near: bool) -> list[Sta
             if abs(lines[j][1] - lines[i][1]) > 3 or abs(lines[j][2] - lines[i][2]) > 3: continue
             gap = lines[j][0] - lines[group[-1]][0]
             if len(group) == 1:
-                if 2.5 <= gap <= 12: group.append(j)
+                if 1.8 <= gap <= 12: group.append(j)
                 elif gap > 12: break
             else:
                 first_gap = lines[group[1]][0] - lines[group[0]][0]
@@ -60,6 +65,54 @@ def staves_by(pd: PageData, pno: int, page_width: float, near: bool) -> list[Sta
     staves.sort(key=lambda s: s.top)
     pd.found_lines = getattr(pd, 'found_lines', []) + lines
     return staves
+
+
+def _joined(runs, gap: float) -> list[tuple[float, float]]:
+    out: list = []
+    for a, b in sorted(runs):
+        if out and a <= out[-1][1] + gap: out[-1] = (out[-1][0], max(out[-1][1], b))
+        else: out.append((a, b))
+    return out
+
+
+def _both(a, b) -> list[tuple[float, float]]:
+    """Where two lists of stretches are both there."""
+    return [(max(p, r), min(q, s)) for p, q in a for r, s in b if min(q, s) > max(p, r)]
+
+
+def staves_of_one_line(pd: PageData, pno: int, staves: list[Staff], page_width: float) -> list[Staff]:
+    """Staves with one line for some or all of the way, told by what stands around the line: the other four for a stretch of it,
+    or, where there is nothing above or below, the clef of what has no pitch, or notes."""
+    sizes = sorted(g.size for g in pd.glyphs if g.kind.startswith("head"))
+    sp = sorted(st.sp for st in staves)[len(staves) // 2] if staves else sizes[len(sizes) // 2] / 4 if sizes else 0  # a music font is as big as a staff
+    if not sp: return []
+    flat = [((ya + yb) / 2, min(xa, xb), max(xa, xb)) for xa, ya, xb, yb, _ in pd.strokes if abs(ya - yb) < 0.35 and abs(xa - xb) > 1.5 * sp]
+    at = lambda y: _joined([(a, b) for h, a, b in flat if abs(h - y) < 0.15 * sp], 2)
+    length = lambda runs: sum(b - a for a, b in runs)
+    out: list[Staff] = []
+    for y in sorted({h for h, _, _ in flat}):
+        for x0, x1 in at(y):
+            inside = lambda st: st.top - 0.5 * sp < y < st.bottom + 0.5 * sp and st.x0 < x1 and x0 < st.x1
+            if x1 - x0 < 0.2 * page_width or any(map(inside, staves + out)): continue
+            around = [_both([(x0, x1)], at(y + k * sp)) for k in (-2, -1, 1, 2)]
+            five = [(x0, x1)]
+            for runs in around: five = [(a, b) for a, b in _both(five, runs) if b - a > 1.5 * sp]
+            if max(length(around[1]), length(around[2])) > length(five) + 0.1 * (x1 - x0): continue  # not the middle one of five
+            if not five and not _unpitched(pd, y, x0, x1, sp): continue
+            edges = [x0] + [x for run in five for x in run] + [x1]
+            single = [(a, b) for a, b in zip(edges[::2], edges[1::2]) if b - a > sp]
+            out.append(Staff(pno, [y + k * sp for k in (-2, -1, 0, 1, 2)], x0, x1, sp, single=single))
+    return out
+
+
+def _unpitched(pd: PageData, y: float, x0: float, x1: float, sp: float) -> bool:
+    on = [g for g in pd.glyphs if x0 - 1 < g.x < x1 + 1 and abs(g.y - y) < 1.3 * sp]
+    return any(g.kind == "clef_none" and g.x < x0 + 6 * sp for g in on) or sum(g.kind.startswith("head") and abs(g.y - y) < 0.6 * sp for g in on) > 1
+
+
+def whole_line(st: Staff) -> bool:
+    """Nowhere on it are there five lines."""
+    return sum(b - a for a, b in st.single) > st.x1 - st.x0 - 2 * st.sp
 
 
 def finish_strokes(pd, staves, page_width):
@@ -90,6 +143,11 @@ def group_systems(pd: PageData, staves: list[Staff], pno: int) -> list[System]:
     return out
 
 
+def _across(st: Staff, x: float) -> list[tuple[float, float]]:
+    """From where to where a barline may go at x: from the top line to the bottom one, and a space to each side of a single line."""
+    return [(st.top, st.bottom)] + ([(st.lines[1], st.lines[3])] if any(a - st.sp < x < b + st.sp for a, b in st.single) else [])
+
+
 def find_barlines(pd: PageData, system: System, heads=()) -> None:
     """A barline is a line across a staff from its top line to its bottom line (it may run on to other staves), with no
     notehead at either end, on every staff of the system that goes so far. Old-music editions draw them between the staves instead."""
@@ -98,9 +156,10 @@ def find_barlines(pd: PageData, system: System, heads=()) -> None:
         tol = 0.2 * st.sp
         xs = []
         for s in pd.v:
-            if not (st.x0 - 1 <= s.x0 <= st.x1 + 1) or s.y0 > st.top + tol or s.y1 < st.bottom - tol: continue
-            on_top = any(abs(s.y0 - o.top) < tol for o in system.staves)
-            on_bottom = any(abs(s.y1 - o.bottom) < tol for o in system.staves)
+            if not (st.x0 - 1 <= s.x0 <= st.x1 + 1) or not any(s.y0 <= top + tol and s.y1 >= bottom - tol for top, bottom in _across(st, s.x0)): continue
+            ends = [end for o in system.staves for end in _across(o, s.x0)]
+            on_top = any(abs(s.y0 - top) < tol for top, _ in ends)
+            on_bottom = any(abs(s.y1 - bottom) < tol for _, bottom in ends)
             if not (on_top or on_bottom): continue
             if not (on_top and on_bottom) and any(-0.3 * st.sp < s.x0 - h.x < 1.7 * st.sp and min(abs(h.y - s.y0), abs(h.y - s.y1)) < 0.7 * st.sp for h in heads): continue
             xs.append((s.x0, s.w))

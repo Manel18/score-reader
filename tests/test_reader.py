@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from engraver import LEFT, RIGHT, SP, Page  # noqa: E402
-from scorereader import sheet_page  # noqa: E402
+from scorereader import VERSION, sheet_page  # noqa: E402
 from scorereader.bars import finish  # noqa: E402
 from scorereader.glyphs import SONATA  # noqa: E402
 from scorereader.model import Score, Token  # noqa: E402
@@ -504,6 +504,19 @@ class TwoVoices(unittest.TestCase):
         self.assertEqual((adding_up(piece), len(upper), len(lower)), ((4, 4), 5, 3))
         self.assertEqual([n["len"] for n in piece["notes"]["soprano"]][1:4], [320] * 3)
 
+    def test_the_3_of_the_staff_above_is_not_this_ones(self):
+        page = two_bars(Page(labels=("S.", "B."), clefs=("clef_g", "clef_f")))
+        for staff in (0, 1):
+            page.rest(staff, 110, "rest_4")
+            for x in (150, 180, 210): page.note(staff, x, 4, down=True)
+            tips = page.y(staff, 4) + 3.5 * SP
+            page.pd.beams.append((150, 210, tips, tips, 3))
+            page.text("3", 180, tips + 3 * SP, size=8)
+            page.note(staff, 250, 4, "head_half")
+        whole_bars(page, (0, 1), (330,))
+        piece = piece_of(page)
+        for voice in ("soprano", "bass"): self.assertEqual([n["len"] for n in piece["notes"][voice]], [480, 160, 160, 160, 960, 1920])
+
     def test_ties_of_both_over_the_end_of_the_line(self):
         first, second = self.page(), two_bars(Page(labels=("",), clefs=("clef_g",), time=None))
         for page in (first, second):
@@ -812,6 +825,64 @@ class Names(unittest.TestCase):
         self.assertEqual({key: a["lines"] for key, a in name_staves(read(first, second)).ask.items()}, {"name:coro": 2})  # and it is asked once
 
 
+class WithoutPitch(unittest.TestCase):
+    def test_a_staff_of_one_line_is_spoken(self):
+        page = two_bars(Page(labels=("S.", "B."), clefs=("clef_none", "clef_f"), single={0: (LEFT, RIGHT)}))
+        page.note(0, 120, 4, "head_x", word="da")
+        page.note(0, 180, 4, "head_x", word="dum")
+        page.rest(0, 240, "rest_2")
+        page.note(0, 330, 4, "head_xhalf"); page.rest(0, 430, "rest_2")
+        whole_bars(page, (1,))
+        piece = piece_of(page)
+        said = piece["notes"]["soprano"]
+        self.assertEqual([(n["len"], n.get("pitch"), n.get("spoken"), n.get("words")) for n in said],
+                         [(480, "B4", True, ["da"]), (480, "B4", True, ["dum"]), (960, None, None, None), (960, "B4", True, None), (960, None, None, None)])
+        self.assertEqual([v["clef"] for v in piece["voices"]], ["treble", "bass"])
+        self.assertEqual((piece["questions"], piece.get("out")), ([], None))
+        self.assertFalse(any("spoken" in n for n in piece["notes"]["bass"]))
+
+    def test_a_staff_that_loses_its_lines_for_a_while(self):
+        page = Page(labels=("S.", "T."), clefs=("clef_g", "clef_g8"), single={1: (225, 400)})
+        page.barline(310); page.barline(RIGHT)
+        whole_bars(page, (0,))
+        page.note(1, 120, 5, "head_half")
+        page.glyph("clef_none", 228, page.y(1, 4)); page.note(1, 245, 4, "head_x", word="tch"); page.rest(1, 280, "rest_4")
+        page.rest(1, 330, "rest_2"); page.glyph("clef_g", 405, page.y(1, 2)); page.text("8", 408, page.y(1, -3)); page.note(1, 440, 1, "head_half")
+        piece = piece_of(page)
+        self.assertEqual([(n["bar"], n["len"], n.get("pitch"), n.get("spoken")) for n in piece["notes"]["tenor"]],
+                         [(0, 960, "C4", None), (0, 480, "B3", True), (0, 480, None, None), (1, 960, None, None), (1, 960, "F3", None)])
+        self.assertEqual(piece["voices"][1], {"id": "tenor", "clef": "treble8"})
+        self.assertEqual(piece["questions"], [])
+
+    def test_one_line_that_is_no_singers_is_left_out_and_said_to_be(self):
+        page = two_bars(Page(labels=("S.", "B.", "Claps"), clefs=("clef_g", "clef_f", "clef_none"), single={2: (LEFT, RIGHT)}))
+        whole_bars(page, (0, 1, 2))
+        piece = piece_of(page)
+        self.assertEqual(list(piece["notes"]), ["soprano", "bass"])
+        self.assertEqual(piece["out"], [{"name": "Claps", "lines": 1}])
+        self.assertEqual(adding_up(piece), (4, 4))
+
+    def test_crosses_are_narrower_than_notes(self):
+        page = two_bars(Page(labels=("S.", "B."), clefs=("clef_none", "clef_f"), single={0: (LEFT, RIGHT)}))
+        for x in (120, 150, 180, 210):
+            page.glyph("head_x", x, page.y(0, 4)); page.stroke(x + 0.95 * SP, page.y(0, 11), x + 0.95 * SP, page.y(0, 4.5), 0.5)
+        page.pd.beams += [(a + 0.95 * SP, b + 0.95 * SP, page.y(0, 10.5), page.y(0, 10.5), 3) for a, b in ((120, 150), (180, 210))]
+        page.rest(0, 240, "rest_2"); page.rest(0, 330, "rest_1")
+        whole_bars(page, (1,))
+        self.assertEqual([n["len"] for n in piece_of(page)["notes"]["soprano"]], [240, 240, 240, 240, 960, 1920])
+
+    def test_notes_with_no_staff_under_them_are_not_passed_over(self):
+        page = two_bars_of_notes(Page(labels=("S.", "B."), clefs=("clef_g", "clef_f")))
+        self.assertEqual(read(page).unread, {})
+        for x in (120, 180, 330, 400): page.glyph("head_black", x, page.y(1, -30))
+        self.assertEqual(read(page).unread, {1: 1})
+
+    def test_very_small_staves(self):
+        page = two_bars(Page(labels=("S.", "B."), clefs=("clef_g", "clef_f"), sp=2.42))
+        whole_bars(page, (0, 1))
+        self.assertEqual(piece_of(page)["notes"]["soprano"][0]["pitch"], "B4")
+
+
 class Shapes(unittest.TestCase):
     def test_a_tie_drawn_with_straight_pieces(self):
         up = [(x, 10 + 0.02 * x * (40 - x) * 0.5) for x in range(0, 41, 4)]
@@ -887,7 +958,7 @@ class Service(unittest.TestCase):
                         head, _, body = b"".join(iter(lambda: s.recv(65536), b"")).partition(b"\r\n\r\n")
                         return head.split()[1], json.loads(body)
                 self.assertIn(b"ready", service.stderr.readline())
-                alive = (b"200", {})
+                alive = (b"200", {"reader": VERSION})
                 self.assertEqual(ask(b"GET / HTTP/1.0\r\n\r\n"), alive)
                 self.assertEqual(ask(b"POST /read HTTP/1.0\r\nContent-Length: 4\r\n\r\njunk")[1]["refused"]["code"], "pdf")
                 pdf = fitz.open()

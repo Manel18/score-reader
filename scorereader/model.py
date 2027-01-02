@@ -51,6 +51,7 @@ class Staff:
     x0: float
     x1: float
     sp: float  # distance between two lines
+    single: list = field(default_factory=list)  # (from, to): where only the middle line is printed, as nothing there has a pitch
     index: int = 0  # within its system
     clef: str | None = None
     key: int = 0  # sharps (positive) or flats (negative)
@@ -104,6 +105,7 @@ class Event:  # a chord, a single note or a rest, with one stem
     breath: bool = False  # a breath mark or a cut after it
     fermata: bool = False
     improvise: bool = False  # a rest that is none: slashes, the singer makes something up
+    spoken: bool = False  # a note without a pitch: spoken, clapped, stamped
     tie_or_word: bool = False  # a curve from the same note before, and yet a word of its own
     stem_x: float | None = None
     tip: float | None = None
@@ -129,6 +131,7 @@ class Measure:
     end_bar: str = "single"
     multirest: int = 0
     key: int = 0  # sharps (positive) or flats (negative) in force
+    spoken: bool = False  # nothing in it has a pitch
     loose: list = field(default_factory=list)  # (sign, x, y) that no note took
     unknown: list = field(default_factory=list)  # (code, x, y) of signs the reader does not know
     tied_signs: int = 0  # notes that keep their sign through a tie from the bar before
@@ -178,6 +181,7 @@ class Score:
     stats: dict = field(default_factory=dict)
     flags: set = field(default_factory=set)
     tempo: int | None = None  # quarters a minute, as first printed
+    unread: dict = field(default_factory=dict)  # page -> how many lines of notes on it belong to no staff that was found
     lyric_fonts: set = field(default_factory=set)  # (font, size) the words to sing are printed in
     sung: collections.Counter = field(default_factory=collections.Counter)  # the same -> how many words
 

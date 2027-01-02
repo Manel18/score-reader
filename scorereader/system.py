@@ -19,13 +19,18 @@ def read_page(score: Score, pd: PageData, pno: int, page_width: float, state: di
     """`state` carries the key and the clef of each staff from one line, and one page, to the next."""
     staves = find_staves(pd, pno, page_width)
     systems = group_systems(pd, staves, pno)
-    by_staff = collections.defaultdict(list)
+    by_staff, alone = collections.defaultdict(list), []
     for g in pd.glyphs:
         _, st = staff_of(systems, g.x, g.y)
         if st is not None: by_staff[id(st)].append(g)
+        elif g.kind.startswith("head"): alone.append(g)
+    if len(alone) > 2:  # notes, and no staff under them: music that was not read. One or two may be an explanation.
+        ys = sorted(g.y for g in alone)
+        score.unread[pno + 1] = 1 + sum(b - a > 1.5 * alone[0].size for a, b in zip(ys, ys[1:]))
     heads = [g for g in pd.glyphs if g.kind.startswith("head")]
     for sy in systems: find_barlines(pd, sy, heads)
-    state["head_w"] = head_width(pd, staves, by_staff) or state.get("head_w", 1.25)
+    state["head_w"] = head_width(pd, staves, by_staff, ("head_black", "head_half")) or state.get("head_w", 1.25)
+    state["cross_w"] = head_width(pd, staves, by_staff, ("head_x", "head_xhalf")) or state.get("cross_w")
     if JUMPS.search(" ".join(t.text for t in pd.tokens)) or any(g.kind in ("segno", "coda") for g in pd.glyphs): score.flags.add("jumps")
     if any(g.kind in ("head_x", "head_xhalf") for g in pd.glyphs): score.flags.add("cross-heads")
     for before, sy, next_ in zip([None] + systems, systems, systems[1:] + [None]):
@@ -36,12 +41,12 @@ def read_page(score: Score, pd: PageData, pno: int, page_width: float, state: di
     return systems
 
 
-def head_width(pd: PageData, staves, by_staff) -> float | None:
+def head_width(pd: PageData, staves, by_staff, kinds) -> float | None:
     """How far right of a notehead's left edge an up-stem sits, in staff spaces, measured on this page."""
     offs = collections.Counter()
     for st in staves:
         for h in by_staff[id(st)]:
-            if h.kind not in ("head_black", "head_half"): continue
+            if h.kind not in kinds: continue
             for s in pd.v:
                 if s.y1 - s.y0 < 2 * st.sp or s.w > 0.5 * st.sp: continue
                 if abs(s.y1 - h.y) < 0.6 * st.sp or abs(s.y0 - h.y) < 0.6 * st.sp:
@@ -58,6 +63,9 @@ def read_system(score: Score, pd: PageData, sy: System, by_staff, state: dict):
     for t in pd.tokens:  # the bar number printed at the start of the line
         if re.fullmatch(r"\d{1,3}", t.text) and left - 4 * sp0 < t.x0 < left + 5 * sp0 and sy.staves[0].top - 6 * sp0 < t.y < sy.staves[0].top - 0.5 * sp0:
             sy.printed_number = int(t.text)
+    for st in sy.staves:
+        near = [t for t in pd.tokens if t.x1 < st.x0 + 1 and st.top - 2 * st.sp < t.y < st.bottom + 3 * st.sp and t.x0 > st.x0 - 140]
+        st.label = " ".join(t.text for t in sorted(near, key=lambda t: (round(t.y / 4), t.x0)))
     for si, st in enumerate(sy.staves):
         glyphs = sorted(by_staff[id(st)], key=lambda g: g.x)
         ms = [Measure(edges[i], edges[i + 1], end_bar=kinds[i] if i < len(kinds) else "single") for i in range(len(edges) - 1)]
@@ -67,9 +75,6 @@ def read_system(score: Score, pd: PageData, sy: System, by_staff, state: dict):
     if any(re.fullmatch(r"[12]\.", t.text) and any(st.top - 6 * st.sp < t.y < st.top for st in sy.staves) for t in pd.tokens): score.flags.add("endings")
     read_words(score, pd, sy, head_w)
     read_ties(pd, sy, head_w)
-    for st in sy.staves:
-        near = [t for t in pd.tokens if t.x1 < st.x0 + 1 and st.top - 2 * st.sp < t.y < st.bottom + 3 * st.sp and t.x0 > st.x0 - 140]
-        st.label = " ".join(t.text for t in sorted(near, key=lambda t: (round(t.y / 4), t.x0)))
     sy.tuplets = [(g.x, g.y) for g in pd.tuplets] + [((t.x0 + t.x1) / 2, t.y) for t in pd.tokens if t.text in ("3", "6") and t.size < 2.6 * sp0]
     sy.beams = pd.beams
     sy.level = [s for s in pd.h if s.x1 - s.x0 < 14 * sp0]
@@ -98,16 +103,19 @@ def read_staff(score: Score, pd: PageData, sy: System, si: int, glyphs: list, ms
     glyphs = without_range(st, glyphs, ms)
     clefs = [g for g in glyphs if g.kind.startswith("clef")]
     first = next((g for g in clefs if g.x < st.x0 + 6 * st.sp), None)
-    if first is not None: st.clef = clef_of(pd, st, first, glyphs)
+    kinds = [(g.x, clef_of(pd, st, g, glyphs)) for g in clefs]
+    pitched = [kind for _, kind in kinds if kind != "clef_none"]
+    spoken = lambda x: any(a - 0.5 * st.sp < x < b for a, b in st.single) or next((kind for at, kind in reversed(kinds) if at < x), None) == "clef_none"
+    if first is not None and first.kind != "clef_none": st.clef = kinds[clefs.index(first)][1]
+    elif first is not None and pitched: st.clef = pitched[0]  # it begins without a pitch: the clef it goes on with
     else: st.clef = state.setdefault("clef", {}).get(me)
-    if st.clef is None:
-        score.problem("no-clef", where)
-        st.clef = "clef_g"
+    if st.clef is None and first is None: score.problem("no-clef", where)
+    st.clef = st.clef or "clef_g"
     state.setdefault("clef", {})[me] = st.clef
     keys = state.setdefault("key", {})
     accs = [g for g in glyphs if g.kind in ("sharp", "flat", "natural")]
     heads = [g for g in glyphs if g.kind.startswith("head")]
-    st.key = read_key(st, first, accs, heads) if first is not None else keys.get(me, 0)
+    st.key = read_key(st, first, accs, heads) if first is not None and first.kind != "clef_none" else keys.get(me, 0)
     keys[me] = st.key
     dots = [g for g in glyphs if g.kind == "dot"]
     # Repeat signs: two dots beside a barline that is not a plain one, in the two middle spaces. They lengthen no note.
@@ -116,7 +124,7 @@ def read_staff(score: Score, pd: PageData, sy: System, si: int, glyphs: list, ms
     repeats = [d for d in beside if any(abs(d.x - o.x) < 0.2 * st.sp and level(o) != level(d) for o in beside)]
     sy.repeats += len(repeats)
     dots = [d for d in dots if d not in repeats]
-    events = notes_of(pd, sy, st, glyphs, heads, dots, head_w)
+    events = notes_of(pd, sy, st, glyphs, heads, dots, head_w, state["cross_w"] or head_w)
     for g in glyphs:
         if not g.kind.startswith("rest"): continue
         nd = sum(1 for d in dots if not d.used and 0 < d.x - (g.x + 0.6 * st.sp) < 1.8 * st.sp and abs(d.y - g.y) < 1.3 * st.sp)
@@ -125,12 +133,14 @@ def read_staff(score: Score, pd: PageData, sy: System, si: int, glyphs: list, ms
         slashes = [g for g in glyphs if g.kind == "slash" and m.x0 <= g.x < m.x1 and st.top - st.sp < g.y < st.bottom + st.sp]
         if any(m.x0 <= e.x < m.x1 for e in events): m.unknown += [("slash", g.x, g.y) for g in slashes]
         elif len(slashes) > 1: events.append(Event(x=(m.x0 + m.x1) / 2, dur=DUR["rest_1"], kind="rest_1", y=(st.top + st.bottom) / 2, improvise=True))
+    for e in events: e.spoken = spoken(e.x)
+    for m in ms: m.spoken = spoken(m.x0 + 0.5 * (m.x1 - m.x0)) and all(e.spoken for e in events if m.x0 <= e.x < m.x1)
     signs = [g for g in accs if not g.used] + [g for g in glyphs if g.kind in ("dsharp", "dflat")]
     changes = key_changes(st, ms, signs, [e.x for e in events], heads)
     if changes:
         score.flags.add("key-change")
         keys[me] = changes[-1][1]
-    pitches(score, st, ms, events, signs, changes, sorted((g.x, g.kind) for g in clefs if g is not first), where)
+    pitches(score, st, ms, events, signs, changes, [(x, kind) for (x, kind), g in zip(kinds, clefs) if g is not first and kind != "clef_none"], where)
     above = [g for g in glyphs if g.kind.startswith("digit") and g.y < st.top - 0.3 * st.sp]
     for m in ms:  # a rest of several bars: a number over a thick bar
         number = sorted([g for g in above if m.x0 < g.x < m.x1], key=lambda g: g.x) if not m.events else []
@@ -205,9 +215,10 @@ def _once(heads: list, sp: float) -> list:
     return out
 
 
-def notes_of(pd: PageData, sy: System, st: Staff, glyphs, heads, dots, head_w: float) -> list[Event]:
+def notes_of(pd: PageData, sy: System, st: Staff, glyphs, heads, dots, head_w: float, cross_w: float) -> list[Event]:
     """Every notehead with its stem, flags, beams and dots; the heads on one stem are one event."""
     sp = st.sp
+    wide = lambda h: cross_w if h.kind.startswith("head_x") else head_w
     stems = [s for s in pd.v if st.top - 9 * sp <= s.y1 and s.y0 <= st.bottom + 9 * sp and s.y1 - s.y0 > 1.8 * sp and s.w < 0.5 * sp]
     flags = [g for g in glyphs if g.kind.startswith("flag")]
     chords, loose = {}, []
@@ -216,7 +227,7 @@ def notes_of(pd: PageData, sy: System, st: Staff, glyphs, heads, dots, head_w: f
         for s in stems if h.kind != "head_whole" else ():
             if not (s.y0 - 0.6 * sp <= h.y <= s.y1 + 0.6 * sp): continue
             dl = abs(s.x0 - h.x) / sp
-            dr = abs(s.x0 - (h.x + head_w * sp)) / sp
+            dr = abs(s.x0 - (h.x + wide(h) * sp)) / sp
             if min(dl, dr) > 0.22: continue
             if abs(s.y0 - st.top) < 0.2 * sp and abs(s.y1 - st.bottom) < 0.2 * sp and any(abs(s.x0 - b[0]) < 0.3 for b in sy.bar_xs): continue
             side = 1 if dr < dl else -1
@@ -238,7 +249,7 @@ def notes_of(pd: PageData, sy: System, st: Staff, glyphs, heads, dots, head_w: f
         if hs[0].kind in ("head_black", "head_x"):
             beams = max(flags_at(flags, s, tip, sp), beams_at(pd, s, tip, stem, hs, sp))
             dur = F(1, 2 ** beams)
-        e = Event(x=s.x0 - head_w * sp if stem == 1 else s.x0, dur=dur, stem=stem, kind=hs[0].kind, beams=beams, y=mean, stem_x=s.x0, tip=tip)
+        e = Event(x=s.x0 - wide(hs[0]) * sp if stem == 1 else s.x0, dur=dur, stem=stem, kind=hs[0].kind, beams=beams, y=mean, stem_x=s.x0, tip=tip)
         e.heads = hs
         out.append(e)
     whole, same = None, False  # two voices when only one of them has a dot
@@ -351,6 +362,10 @@ def pitches(score: Score, st: Staff, ms: list[Measure], events: list[Event], sig
             clef = st.clef
             for x, kind in clefs:
                 if x < e.x: clef = kind
+            if e.spoken and e.heads:  # as if on the middle line, whatever is printed
+                step, h = CLEF_BOTTOM[st.clef] + 4, e.heads[0]
+                e.notes.append(Note(step, 0, 12 * (step // 7 + 1) + SEMITONES[step % 7], h.x, h.y))
+                continue
             for h in e.heads:
                 exact = st.pos(h.y)
                 place = round(exact)

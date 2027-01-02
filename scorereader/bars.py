@@ -125,11 +125,14 @@ def try_tuplets(sy: System, m: Measure, st: Staff, want: F, own: bool, fill: boo
             g = [e for e in m.events if bx0 - 0.6 * sp <= e.x <= bx1 + 0.3 * sp and not e.tuplet]
             if len(g) >= 2: group = g
         if group is None:  # on a beam
+            others = False
             for (bx0, bx1, by0, by1, th) in sy.beams:
                 if bx0 - sp <= x <= bx1 + sp and min(abs(y - by0), abs(y - by1)) < 3.5 * sp:
                     g = [e for e in m.events if e.stem_x is not None and bx0 - 0.3 * sp <= e.stem_x <= bx1 + 0.3 * sp and not e.tuplet
                          and min(abs(e.tip - by0), abs(e.tip - by1)) < 3 * sp]
                     if len(g) >= 2 and (group is None or len(g) < len(group)): group = g
+                    others = others or not any(e.stem_x is not None and min(abs(e.tip - by0), abs(e.tip - by1)) < 3 * sp for e in m.events)
+            if group is None and others: continue  # on a beam of the next staff
         if group is None: unclear.append((x, y))
         if group and own: group = [e for e in group if e.stem == (1 if y < (st.top + st.bottom) / 2 else -1)]
         if group:

@@ -5,6 +5,8 @@ import collections
 import re
 from dataclasses import dataclass, field
 
+from .staves import whole_line
+
 PARTS = [
     ("soprano", re.compile(r"^(s|sop|sopr|soprano|sopranos|sopran|soprani)$")),
     ("alto", re.compile(r"^(a|c|alt|alto|altos|alti|contr|contralto|contraltos)$")),
@@ -104,6 +106,7 @@ def name_staves(score, given: dict[str, str] | None = None) -> Names:
             who = given.get(keys[i])
             if who is None and label:
                 who = solo_of(st.label) or ("-" if INSTRUMENT.search(label.lower()) else voice_of(label) or two_voices(label))
+                if who is None and whole_line(st): who = "-"  # one line and no voice's name: something that is struck
             elif who is None and before: who = before[i]
             row.append(who)
         # Two staves can both say "Solo": those are told apart below.

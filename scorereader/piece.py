@@ -21,6 +21,8 @@ SIGNS = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "##"}
 # Lowest and highest note a choir part is written in, a little generous. Outside it the clef or a line was misread.
 RANGE = {"soprano": (57, 84), "alto": (52, 79), "tenor": (45, 72), "baritone": (41, 69), "bass": (36, 66)}
 DEFAULT_TEMPO = 80
+MIDDLE = {"treble": "B4", "treble8": "B3", "alto": "C4", "bass": "D3"}  # the middle line, where a note without a pitch is written
+USUAL = {"tenor": "treble8", "baritone": "bass", "bass": "bass"}
 GOOD_ENOUGH = 0.9  # under this share of bars that add up, checking costs more than typing
 
 
@@ -69,7 +71,7 @@ def build(score: Score, page_sizes, names: dict[str, str] | None = None) -> tupl
         shown = [(si, name, at) for si, who in enumerate(staff_names) for at, name in enumerate(names_on(who))]  # `at`: which singer of the staff
         piece["systems"].append({"page": sy.page, "sp": round(first.sp, 2), "x": [round(sy.longest.x0, 1), round(sy.longest.x1, 1)],
                                  "staves": {name: _band(sy, si) for si, name, _ in shown}})
-        for si, name, _ in shown: clefs[name][CLEF.get(sy.staves[si].clef, "treble")] += len(sy.measures[si])
+        for si, name, _ in shown: clefs[name][CLEF.get(sy.staves[si].clef, "treble")] += sum(not m.spoken for m in sy.measures[si])
         for mi, top in enumerate(sy.measures[0]):
             sung = {si: share(sy.measures[si][mi], names_on(who), low[who]) for si, who in enumerate(staff_names) if who}
             row = [(name, sy.staves[si], sy.measures[si][mi], at, sung[si]) for si, name, at in shown]
@@ -80,7 +82,11 @@ def build(score: Score, page_sizes, names: dict[str, str] | None = None) -> tupl
             piece["bars"][-1].update(top.order)
             for field in dict.fromkeys(gone + top.doubts): ask("order", len(piece["bars"]) - 1, text=field)
             gone = []
-    piece["voices"] = [{"id": v, "clef": clefs[v].most_common(1)[0][0]} for v in order]
+    most = {v: clefs[v].most_common(1)[0] for v in order}
+    piece["voices"] = [{"id": v, "clef": clef if bars else USUAL.get(_part(v), "treble")} for v, (clef, bars) in most.items()]
+    for v in piece["voices"]:
+        for n in piece["notes"][v["id"]]:
+            if n.get("spoken"): n["pitch"] = MIDDLE[v["clef"]]
     bars = piece["bars"]
     if len(bars) > 1 and bars[0]["n"] == bars[1]["n"]:  # an upbeat
         bars[0]["n"] = 0
@@ -197,7 +203,7 @@ def _bar(piece: dict, row, system: int, ask, number_off: int):
     rest = max(m.multirest for _, _, m, _, _ in row)
     partial = [m for _, _, m, _, _ in row if m.why == "partial"]
     length = full * max(rest, 1) if not partial else partial[0].totals[0]
-    keys = collections.Counter(m.key for _, _, m, _, _ in row)
+    keys = collections.Counter(m.key for _, _, m, _, _ in row if not m.spoken) or collections.Counter([first.key])  # where nothing has a pitch no key is printed
     key = keys.most_common(1)[0][0]
     piece["bars"].append({"n": first.number, "len": ticks(length), "time": list(time), "key": key, "system": system,
                           "x": [round(first.x0, 1), round(first.x1, 1)], "end": first.end_bar})
@@ -206,7 +212,7 @@ def _bar(piece: dict, row, system: int, ask, number_off: int):
     if any(m.why == "misaligned" for _, _, m, _, _ in row): ask("align", bar)
     if any(m.why == "no-time" for _, _, m, _, _ in row): ask("time", bar)
     for voice, st, m, at, sung in row:
-        if m.key != key: ask("key", bar, voice)
+        if m.key != key and not m.spoken: ask("key", bar, voice)
         for kind, x, y in m.loose: ask("loose", bar, voice, x, y, text=kind)
         for code, x, y in m.unknown: ask("sign", bar, voice, x, y)
         for text, x, y in st.lost_words:
@@ -228,6 +234,7 @@ def _notes(out: list, voice: str, st, m, at: int, sung: list, bar: int, length: 
         out.append(n)
         if head is None: continue
         n["pitch"] = pitch(head)
+        if e.spoken: n["spoken"] = True
         together = len(sung) > 1 and len(e.voices) == 2
         under = e.verses if len(sung) == 1 else _under(e, m, st.sp)
         syllables = under or (e.over if together else []) if lower else e.over or ([] if e.alone else under)
@@ -238,8 +245,8 @@ def _notes(out: list, voice: str, st, m, at: int, sung: list, bar: int, length: 
         if other: n["or"] = {"pitch": pitch(other), "y": round(other.y, 1)} | ({"tie": True} if other.tie_to_next else {})
         if e.breath: n["breath"] = True
         if e.fermata: n["fermata"] = True
-        if not low <= head.midi <= high: ask("range", bar, voice, n["x"], n["y"], n["id"])
-        if e.kind.startswith("head_x"): ask("cross", bar, voice, n["x"], n["y"], n["id"])
+        if not low <= head.midi <= high and not e.spoken: ask("range", bar, voice, n["x"], n["y"], n["id"])
+        if e.kind.startswith("head_x") and not e.spoken: ask("cross", bar, voice, n["x"], n["y"], n["id"])
         if e.tie_or_word: ask("tie", bar, voice, n["x"], n["y"], n["id"])
     if left_out(m, sung): ask("two", bar, voice)
 
